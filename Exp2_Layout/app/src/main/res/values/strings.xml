@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">实验2 界面布局</string>
+    <string name="title_linear">LinearLayoutTest</string>
+    <string name="title_table">TableLayoutTest</string>
+    <string name="title_calculator">ConstraintLayoutTest</string>
+    <string name="title_space">SpaceTravelTest</string>
+    <string name="title_compose">ComposeTest</string>
+
+    <string name="entry_linear">1. 线性布局：4×4 单元格</string>
+    <string name="entry_table">2. 表格布局：菜单表格</string>
+    <string name="entry_calculator">3. 约束布局：计算器</string>
+    <string name="entry_space">4. 约束布局：太空旅行</string>
+    <string name="entry_compose">5. Compose：课程学习任务</string>
+</resources>

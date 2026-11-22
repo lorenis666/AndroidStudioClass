@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="teal_700">#FF00695C</color>
+    <color name="teal_200">#FF80CBC4</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+    <color name="grey_600">#FF757575</color>
+    <color name="grey_200">#FFEEEEEE</color>
+
+    <!-- 计算器 -->
+    <color name="key_bg">#FFE0E0E0</color>
+    <color name="key_bg_pressed">#FFBDBDBD</color>
+    <color name="value_bg">#FFC9BBA0</color>
+
+    <!-- 太空旅行 -->
+    <color name="space_green">#FF1B5E20</color>
+    <color name="space_orange">#FFB7500E</color>
+    <color name="space_bar_bg">#FFF3F3F3</color>
+    <color name="space_line">#FFBDBDBD</color>
+
+    <!-- Compose 任务列表 -->
+    <color name="task_red">#FFC62828</color>
+</resources>

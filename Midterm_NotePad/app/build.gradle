@@ -1,0 +1,24 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace 'com.example.android.notepad'
+    compileSdk 37
+
+    defaultConfig {
+        applicationId "com.example.android.notepad"
+        minSdkVersion 24
+        targetSdkVersion 37
+        versionCode 1
+        versionName "1.0"
+    }
+
+    buildTypes {
+        release {
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}

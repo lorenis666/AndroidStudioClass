@@ -1,0 +1,12 @@
+# 构建产物与本机配置不入库
+.gradle/
+build/
+.idea/
+local.properties
+*.iml
+*.apk
+*.aab
+captures/
+.externalNativeBuild/
+.cxx/
+*.bak

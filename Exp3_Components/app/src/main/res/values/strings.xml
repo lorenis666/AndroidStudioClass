@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">实验3 界面组件</string>
+    <string name="title_list">ListView 实验</string>
+    <string name="title_dialog">自定义对话框</string>
+    <string name="title_menu">MenuTest</string>
+    <string name="title_action_mode">ActionMode 上下文菜单</string>
+    <string name="title_recycler">RecyclerView 实验</string>
+
+    <string name="entry_list">1. SimpleAdapter 列表 + Toast + 通知</string>
+    <string name="entry_dialog">2. 自定义布局 AlertDialog</string>
+    <string name="entry_menu">3. XML 定义选项菜单</string>
+    <string name="entry_action_mode">4. ActionMode 上下文菜单</string>
+    <string name="entry_recycler">5. RecyclerView 列表视图</string>
+</resources>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="teal_700">#FF00695C</color>
+    <color name="teal_200">#FF80CBC4</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+    <color name="grey_600">#FF757575</color>
+    <color name="grey_200">#FFEEEEEE</color>
+    <color name="grey_400">#FFBDBDBD</color>
+
+    <!-- 列表 -->
+    <color name="dark_red">#FF8B0000</color>
+    <color name="light_blue">#FF29B6F6</color>
+
+    <!-- 对话框 -->
+    <color name="dialog_orange">#FFF5A623</color>
+</resources>

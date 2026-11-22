@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ListView
+    android:fitsSystemWindows="true"
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/listView"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/white"
+    android:choiceMode="multipleChoiceModal"
+    android:divider="@color/grey_400"
+    android:dividerHeight="1dp"
+    android:listSelector="@android:color/transparent" />
