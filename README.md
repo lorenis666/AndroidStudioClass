@@ -5,7 +5,7 @@
 - 实验1：Android 开发基础（环境搭建、第一个工程、Intent）
 - 实验2：Android 界面布局（线性布局 / 表格布局 / 约束布局 / Jetpack Compose）
 - 实验3：Android 界面组件（ListView、对话框、菜单、ActionMode、RecyclerView）
-- 期中实验：NotePad 记事本改造为 iOS 磨砂玻璃风格（返回键、插入图片、整卡配色、网格视图、删除撤销）
+- 期中实验：NotePad 记事本为 iOS 磨砂玻璃风格（返回键、插入图片、整卡配色、网格视图、删除撤销）
 
 ## 目录结构
 
