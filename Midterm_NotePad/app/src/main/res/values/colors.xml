@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 玻璃风格配色：柔和渐变背景 + 半透明白卡 + iOS 备忘录的淡彩色板 -->
+<resources>
+    <!-- 文字 -->
+    <color name="text_primary">#1C1C1E</color>
+    <color name="text_secondary">#6B6B70</color>
+    <color name="text_tertiary">#9A9AA0</color>
+    <color name="text_on_dark">#FFFFFF</color>
+
+    <!-- 玻璃奶白 -->
+    <color name="glass_white">#D9FFFFFF</color>
+    <color name="glass_white_strong">#F2FFFFFF</color>
+    <color name="glass_stroke">#8CFFFFFF</color>
+    <color name="glass_scrim">#33FFFFFF</color>
+
+    <!-- 强调色（iOS 备忘录黄） -->
+    <color name="accent">#F5B70A</color>
+    <color name="danger">#E5484D</color>
+
+    <!-- 笔记色板（对应 NoteColors.PALETTE_NAMES 顺序） -->
+    <color name="note_color_0">#D9FFFFFF</color>
+    <color name="note_color_1">#FFF0B8</color>
+    <color name="note_color_2">#C8F0D8</color>
+    <color name="note_color_3">#C7E2FF</color>
+    <color name="note_color_4">#E1D4FF</color>
+    <color name="note_color_5">#FFD2E0</color>
+    <color name="note_color_6">#FFD8BC</color>
+    <color name="note_color_7">#E3E6EA</color>
+    <color name="note_color_8">#FFF6CC</color>
+
+    <!-- 壁纸底色渐变 -->
+    <color name="wallpaper_start">#DCE8FF</color>
+    <color name="wallpaper_center">#EFE4FF</color>
+    <color name="wallpaper_end">#FFE6EE</color>
+
+    <!-- 壁纸上的三团柔光（模拟毛玻璃背后的模糊色块） -->
+    <color name="wallpaper_blob_blue">#8C9BC7FF</color>
+    <color name="wallpaper_blob_violet">#8CB8A6FF</color>
+    <color name="wallpaper_blob_pink">#8CFFB3CC</color>
+</resources>

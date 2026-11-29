@@ -5,7 +5,7 @@
 - 实验1：Android 开发基础（环境搭建、第一个工程、Intent）
 - 实验2：Android 界面布局（线性布局 / 表格布局 / 约束布局 / Jetpack Compose）
 - 实验3：Android 界面组件（ListView、对话框、菜单、ActionMode、RecyclerView）
-- 期中实验：在 NotePad 示例源码上扩展时间戳显示、笔记查询与附加功能
+- 期中实验：NotePad 记事本改造为 iOS 磨砂玻璃风格（返回键、插入图片、整卡配色、网格视图、删除撤销）
 
 ## 目录结构
 
@@ -14,7 +14,7 @@ AndroidStudioClass/
 ├── Exp1_HelloWorld/      # 实验1：Hello World + 第二个 Activity
 ├── Exp2_Layout/          # 实验2：五种布局/Compose 小题，入口页按钮分别进入
 ├── Exp3_Components/      # 实验3：五个组件小题，入口页按钮分别进入
-└── Midterm_NotePad/      # 期中实验：NotePad 扩展（时间戳、查询、置顶、排序、导出）
+└── Midterm_NotePad/      # 期中实验：「我的笔记」iOS 玻璃质感版（时间戳、查询、置顶、图片、整卡配色、撤销删除）
 ```
 
 每个工程目录下都有一份 `README.md`，说明该实验的要求、对应 Activity / 布局文件、实现要点与验证步骤。
@@ -50,15 +50,18 @@ AndroidStudioClass/
 | ActionMode 上下文菜单 | 多选模式，标题显示 "N selected"，对勾 + 垃圾桶操作 |
 | RecyclerView | Adapter + ViewHolder，点击 Toast 并在末尾新增记录，滚动复用不错位 |
 
-### 期中实验 · NotePad 扩展（Midterm_NotePad）
+### 期中实验 · 「我的笔记」iOS 玻璃质感版（Midterm_NotePad）
 
 | 类别 | 功能 |
 | --- | --- |
-| 必做 1 | 列表条目增加时间戳（`yyyy-MM-dd HH:mm`）+ 内容预览 |
-| 必做 2 | 按标题或内容查询（顶部搜索框实时过滤，`title LIKE ? OR note LIKE ?`） |
-| 附加 1 | 笔记置顶（★ 标记，置顶项排最前） |
-| 附加 2 | 排序方式切换（按修改时间 / 按标题） |
-| 附加 3 | 导出全部笔记、分享单条笔记 |
+| 视觉 | 渐变壁纸 + 三团柔光，卡片半透明圆角玻璃（22dp、白描边、上亮下淡高光、4dp 阴影） | 
+| 必做 1 | 列表条目时间戳 + 内容预览，顶部搜索框实时查询（`title LIKE ? OR note LIKE ?`） |
+| 必做 2 | 编辑页左上角返回按钮（`saveAndFinish()`，Android 13+ 同时注册 `OnBackInvokedCallback` 支持手势返回） |
+| 必做 3 | 新建笔记可导入图片（`ACTION_OPEN_DOCUMENT` 多选，最多 9 张，复制进私有目录，缩略图条 + 点击全屏查看、长按移除） |
+| 必做 4 | 9 色色板，选中后**整张卡片铺满底色**，文字颜色按底色亮度自动反转 |
+| 附加 | 列表/网格双视图切换并记忆、删除后 5 秒撤销、置顶、排序、分享/导出、草稿自动保存与空草稿清理 |
+
+技术要点：`NotePadProvider` 数据库 3→4 只做 `ALTER TABLE ADD COLUMN`（保留旧数据）；新增 `color`、`images` 两列；`NoteColors` 负责整卡渐变着色、`NoteImages` 负责图片采样解码与缓存。
 
 详细说明与界面截图见 [`Midterm_NotePad/README.md`](Midterm_NotePad/README.md)。
 
@@ -82,4 +85,4 @@ gradlew.bat assembleDebug
 ## 说明
 
 - 全部工程均在 Android Studio + Pixel 10a 模拟器（Android 16 / API 37）上编译运行并逐界面核对；
-- 期中实验基于官方 NotePad 示例源码（<https://github.com/fjnu-cse/NotePad>）扩展，保留其 `ContentProvider + SQLite` 结构，Java 源码在此基础上修改。
+- 期中实验基于官方 NotePad 示例源码（<https://github.com/fjnu-cse/NotePad>）扩展，保留其 `ContentProvider + SQLite` 结构，Java 源码在此基础上修改，UI 与交互重做为 iOS 玻璃风格。

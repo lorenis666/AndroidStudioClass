@@ -161,5 +161,18 @@ public final class NotePad {
          * <P>Type: INTEGER</P>
          */
         public static final String COLUMN_NAME_PINNED = "pinned";
+
+        /**
+         * 笔记底色索引（对应 {@link NoteColors#COLORS} 的下标）
+         * <P>Type: INTEGER</P>
+         */
+        public static final String COLUMN_NAME_COLOR = "color";
+
+        /**
+         * 笔记内嵌图片的文件名，多个用英文逗号分隔。
+         * 图片文件存放在应用私有目录 {@code files/images/} 下。
+         * <P>Type: TEXT</P>
+         */
+        public static final String COLUMN_NAME_IMAGES = "images";
     }
 }

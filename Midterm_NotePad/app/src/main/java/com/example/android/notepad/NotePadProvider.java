@@ -63,7 +63,7 @@ public class NotePadProvider extends ContentProvider implements PipeDataWriter<C
     /**
      * The database version
      */
-    private static final int DATABASE_VERSION = 3;
+    private static final int DATABASE_VERSION = 4;
 
     /**
      * A projection map used to select columns from the database
@@ -160,6 +160,14 @@ public class NotePadProvider extends ContentProvider implements PipeDataWriter<C
         sNotesProjectionMap.put(NotePad.Notes.COLUMN_NAME_PINNED,
                 NotePad.Notes.COLUMN_NAME_PINNED);
 
+        // Maps "color" to "color"（笔记底色）
+        sNotesProjectionMap.put(NotePad.Notes.COLUMN_NAME_COLOR,
+                NotePad.Notes.COLUMN_NAME_COLOR);
+
+        // Maps "images" to "images"（内嵌图片文件名列表）
+        sNotesProjectionMap.put(NotePad.Notes.COLUMN_NAME_IMAGES,
+                NotePad.Notes.COLUMN_NAME_IMAGES);
+
         /*
          * Creates an initializes a projection map for handling Live Folders
          */
@@ -201,29 +209,35 @@ public class NotePadProvider extends ContentProvider implements PipeDataWriter<C
                    + NotePad.Notes.COLUMN_NAME_NOTE + " TEXT,"
                    + NotePad.Notes.COLUMN_NAME_CREATE_DATE + " INTEGER,"
                    + NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE + " INTEGER,"
-                   + NotePad.Notes.COLUMN_NAME_PINNED + " INTEGER DEFAULT 0"
+                   + NotePad.Notes.COLUMN_NAME_PINNED + " INTEGER DEFAULT 0,"
+                   + NotePad.Notes.COLUMN_NAME_COLOR + " INTEGER DEFAULT 0,"
+                   + NotePad.Notes.COLUMN_NAME_IMAGES + " TEXT DEFAULT ''"
                    + ");");
        }
 
        /**
+        * 数据库升级：只做「加列」，不动用户已有笔记。
         *
-        * Demonstrates that the provider must consider what happens when the
-        * underlying datastore is changed. In this sample, the database is upgraded the database
-        * by destroying the existing data.
-        * A real application should upgrade the database in place.
+        * v3 → v4 新增 color（笔记底色）与 images（内嵌图片文件名）两列。
+        * 早期版本的升级仍然沿用重建表的方式。
         */
        @Override
        public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
 
-           // Logs that the database is being upgraded
-           Log.w(TAG, "Upgrading database from version " + oldVersion + " to "
-                   + newVersion + ", which will destroy all old data");
+           Log.w(TAG, "Upgrading database from version " + oldVersion + " to " + newVersion);
 
-           // Kills the table and existing data
-           db.execSQL("DROP TABLE IF EXISTS notes");
+           if (oldVersion < 3) {
+               db.execSQL("DROP TABLE IF EXISTS notes");
+               onCreate(db);
+               return;
+           }
 
-           // Recreates the database with a new version
-           onCreate(db);
+           if (oldVersion < 4) {
+               db.execSQL("ALTER TABLE " + NotePad.Notes.TABLE_NAME
+                       + " ADD COLUMN " + NotePad.Notes.COLUMN_NAME_COLOR + " INTEGER DEFAULT 0");
+               db.execSQL("ALTER TABLE " + NotePad.Notes.TABLE_NAME
+                       + " ADD COLUMN " + NotePad.Notes.COLUMN_NAME_IMAGES + " TEXT DEFAULT ''");
+           }
        }
    }
 

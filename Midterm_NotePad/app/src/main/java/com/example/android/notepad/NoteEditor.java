@@ -16,600 +16,684 @@
 
 package com.example.android.notepad;
 
-import static com.example.android.notepad.R.*;
-
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
-import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
-import android.content.res.Resources;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.util.Log;
 import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.MenuItem;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * This Activity handles "editing" a note, where editing is responding to
- * {@link Intent#ACTION_VIEW} (request to view data), edit a note
- * {@link Intent#ACTION_EDIT}, create a note {@link Intent#ACTION_INSERT}, or
- * create a new note from the current contents of the clipboard {@link Intent#ACTION_PASTE}.
+ * 笔记编辑页（期中实验玻璃风格版）。
  *
- * NOTE: Notice that the provider operations in this Activity are taking place on the UI thread.
- * This is not a good practice. It is only done here to make the code more readable. A real
- * application should use the {@link android.content.AsyncQueryHandler}
- * or {@link android.os.AsyncTask} object to perform operations asynchronously on a separate thread.
+ * 在原有 NotePad 编辑器基础上增加：
+ * 1. 玻璃顶栏，左上角返回按钮（返回时自动保存并回到列表）；
+ * 2. 顶部标题编辑区与正文书写区同一张玻璃卡片，卡片背景按所选颜色铺满；
+ * 3. 底部色板：9 种颜色，点击即时改变整卡底色；
+ * 4. 底部「图片」入口：可从系统相册多选图片插入笔记，支持查看与移除；
+ * 5. 页面离开时自动保存草稿，不丢内容。
  */
 public class NoteEditor extends Activity {
-    // For logging and debugging purposes
+
     private static final String TAG = "NoteEditor";
 
-    /*
-     * Creates a projection that returns the note ID and the note contents.
-     */
-    private static final String[] PROJECTION =
-        new String[] {
+    private static final String[] PROJECTION = new String[] {
             NotePad.Notes._ID,
             NotePad.Notes.COLUMN_NAME_TITLE,
-            NotePad.Notes.COLUMN_NAME_NOTE
+            NotePad.Notes.COLUMN_NAME_NOTE,
+            NotePad.Notes.COLUMN_NAME_COLOR,
+            NotePad.Notes.COLUMN_NAME_IMAGES,
     };
 
-    // A label for the saved state of the activity
     private static final String ORIGINAL_CONTENT = "origContent";
+    private static final String ORIGINAL_TITLE = "origTitle";
+    private static final String ORIGINAL_COLOR = "origColor";
+    private static final String ORIGINAL_IMAGES = "origImages";
 
-    // This Activity can be started by more than one action. Each action is represented
-    // as a "state" constant
     private static final int STATE_EDIT = 0;
     private static final int STATE_INSERT = 1;
 
-    // Global mutable variables
+    private static final int REQUEST_PICK_IMAGES = 1001;
+    private static final int MAX_IMAGES = 9;
+
     private int mState;
     private Uri mUri;
     private Cursor mCursor;
+
+    private EditText mTitleEdit;
     private EditText mText;
+    private View mEditorCard;
+    private TextView mHeaderLabel;
+    private HorizontalScrollView mImagesScroll;
+    private LinearLayout mImagesContainer;
+    private LinearLayout mPalette;
+
+    private int mColor = 0;
+    private final ArrayList<String> mImages = new ArrayList<String>();
+    private final ArrayList<View> mPaletteDots = new ArrayList<View>();
+
     private String mOriginalContent;
+    private String mOriginalTitle;
+    private int mOriginalColor = 0;
+    private String mOriginalImages = "";
+
+    /** 是否正在执行「保存并退出」，避免 onPause 重复保存 */
+    private boolean mFinishing = false;
 
     /**
-     * Defines a custom EditText View that draws lines between each line of text that is displayed.
+     * 保留原课程示例的自定义 View（LinedEditText）。
+     * 玻璃风格下不再画纸张横线，保持卡片干净，只留一个空实现占位。
      */
     public static class LinedEditText extends EditText {
-        private Rect mRect;
-        private Paint mPaint;
+        private final Rect mRect = new Rect();
+        private final Paint mPaint = new Paint();
 
-        // This constructor is used by LayoutInflater
         public LinedEditText(Context context, AttributeSet attrs) {
             super(context, attrs);
-
-            // Creates a Rect and a Paint object, and sets the style and color of the Paint object.
-            mRect = new Rect();
-            mPaint = new Paint();
             mPaint.setStyle(Paint.Style.STROKE);
-            mPaint.setColor(0x800000FF);
+            mPaint.setColor(0x00000000);
         }
 
-        /**
-         * This is called to draw the LinedEditText object
-         * @param canvas The canvas on which the background is drawn.
-         */
         @Override
         protected void onDraw(Canvas canvas) {
-
-            // Gets the number of lines of text in the View.
-            int count = getLineCount();
-
-            // Gets the global Rect and Paint objects
-            Rect r = mRect;
-            Paint paint = mPaint;
-
-            /*
-             * Draws one line in the rectangle for every line of text in the EditText
-             */
-            for (int i = 0; i < count; i++) {
-
-                // Gets the baseline coordinates for the current line of text
-                int baseline = getLineBounds(i, r);
-
-                /*
-                 * Draws a line in the background from the left of the rectangle to the right,
-                 * at a vertical position one dip below the baseline, using the "paint" object
-                 * for details.
-                 */
-                canvas.drawLine(r.left, baseline + 1, r.right, baseline + 1, paint);
-            }
-
-            // Finishes up by calling the parent method
+            // 玻璃卡片不放横线，交给底色表现纸张质感
             super.onDraw(canvas);
         }
     }
 
-    /**
-     * This method is called by Android when the Activity is first started. From the incoming
-     * Intent, it determines what kind of editing is desired, and then does it.
-     */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        /*
-         * Creates an Intent to use when the Activity object's result is sent back to the
-         * caller.
-         */
         final Intent intent = getIntent();
-
-        /*
-         *  Sets up for the edit, based on the action specified for the incoming Intent.
-         */
-
-        // Gets the action that triggered the intent filter for this Activity
         final String action = intent.getAction();
 
-        // For an edit action:
         if (Intent.ACTION_EDIT.equals(action)) {
-
-            // Sets the Activity state to EDIT, and gets the URI for the data to be edited.
             mState = STATE_EDIT;
             mUri = intent.getData();
-
-            // For an insert or paste action:
-        } else if (Intent.ACTION_INSERT.equals(action)
-                || Intent.ACTION_PASTE.equals(action)) {
-
-            // Sets the Activity state to INSERT, gets the general note URI, and inserts an
-            // empty record in the provider
+        } else if (Intent.ACTION_INSERT.equals(action) || Intent.ACTION_PASTE.equals(action)) {
             mState = STATE_INSERT;
             mUri = getContentResolver().insert(intent.getData(), null);
-
-            /*
-             * If the attempt to insert the new note fails, shuts down this Activity. The
-             * originating Activity receives back RESULT_CANCELED if it requested a result.
-             * Logs that the insert failed.
-             */
             if (mUri == null) {
-
-                // Writes the log identifier, a message, and the URI that failed.
-                Log.e(TAG, "Failed to insert new note into " + getIntent().getData());
-
-                // Closes the activity.
+                Log.e(TAG, "Failed to insert new note into " + intent.getData());
                 finish();
                 return;
             }
-
-            // Since the new entry was created, this sets the result to be returned
-            // set the result to be returned.
-            setResult(RESULT_OK, (new Intent()).setAction(mUri.toString()));
-
-        // If the action was other than EDIT or INSERT:
+            setResult(RESULT_OK, new Intent().setAction(mUri.toString()));
         } else {
-
-            // Logs an error that the action was not understood, finishes the Activity, and
-            // returns RESULT_CANCELED to an originating Activity.
             Log.e(TAG, "Unknown action, exiting");
             finish();
             return;
         }
 
-        /*
-         * Using the URI passed in with the triggering Intent, gets the note or notes in
-         * the provider.
-         * Note: This is being done on the UI thread. It will block the thread until the query
-         * completes. In a sample app, going against a simple provider based on a local database,
-         * the block will be momentary, but in a real app you should use
-         * android.content.AsyncQueryHandler or android.os.AsyncTask.
-         */
-        mCursor = managedQuery(
-            mUri,         // The URI that gets multiple notes from the provider.
-            PROJECTION,   // A projection that returns the note ID and note content for each note.
-            null,         // No "where" clause selection criteria.
-            null,         // No "where" clause selection values.
-            null          // Use the default sort order (modification date, descending)
-        );
+        setContentView(R.layout.note_editor);
 
-        // For a paste, initializes the data from clipboard.
-        // (Must be done after mCursor is initialized.)
+        mTitleEdit = (EditText) findViewById(R.id.note_title_edit);
+        mText = (EditText) findViewById(R.id.note);
+        mEditorCard = findViewById(R.id.editor_card);
+        mHeaderLabel = (TextView) findViewById(R.id.header_label);
+        mImagesScroll = (HorizontalScrollView) findViewById(R.id.images_scroll);
+        mImagesContainer = (LinearLayout) findViewById(R.id.images_container);
+        mPalette = (LinearLayout) findViewById(R.id.palette);
+
+        mCursor = getContentResolver().query(mUri, PROJECTION, null, null, null);
+
         if (Intent.ACTION_PASTE.equals(action)) {
-            // Does the paste
             performPaste();
-            // Switches the state to EDIT so the title can be modified.
             mState = STATE_EDIT;
         }
 
-        // Sets the layout for this Activity. See res/layout/note_editor.xml
-        setContentView(R.layout.note_editor);
+        // 先读一次数据，把内容填进界面
+        loadFromCursor();
 
-        // Gets a handle to the EditText in the the layout.
-        mText = (EditText) findViewById(R.id.note);
-
-        /*
-         * If this Activity had stopped previously, its state was written the ORIGINAL_CONTENT
-         * location in the saved Instance state. This gets the state.
-         */
         if (savedInstanceState != null) {
             mOriginalContent = savedInstanceState.getString(ORIGINAL_CONTENT);
-        }
-    }
-
-    /**
-     * This method is called when the Activity is about to come to the foreground. This happens
-     * when the Activity comes to the top of the task stack, OR when it is first starting.
-     *
-     * Moves to the first note in the list, sets an appropriate title for the action chosen by
-     * the user, puts the note contents into the TextView, and saves the original text as a
-     * backup.
-     */
-    @Override
-    protected void onResume() {
-        super.onResume();
-
-        /*
-         * mCursor is initialized, since onCreate() always precedes onResume for any running
-         * process. This tests that it's not null, since it should always contain data.
-         */
-        if (mCursor != null) {
-            // Requery in case something changed while paused (such as the title)
-            mCursor.requery();
-
-            /* Moves to the first record. Always call moveToFirst() before accessing data in
-             * a Cursor for the first time. The semantics of using a Cursor are that when it is
-             * created, its internal index is pointing to a "place" immediately before the first
-             * record.
-             */
-            mCursor.moveToFirst();
-
-            // Modifies the window title for the Activity according to the current Activity state.
-            if (mState == STATE_EDIT) {
-                // Set the title of the Activity to include the note title
-                int colTitleIndex = mCursor.getColumnIndex(NotePad.Notes.COLUMN_NAME_TITLE);
-                String title = mCursor.getString(colTitleIndex);
-                Resources res = getResources();
-                String text = String.format(res.getString(R.string.title_edit), title);
-                setTitle(text);
-            // Sets the title to "create" for inserts
-            } else if (mState == STATE_INSERT) {
-                setTitle(getText(R.string.title_create));
-            }
-
-            /*
-             * onResume() may have been called after the Activity lost focus (was paused).
-             * The user was either editing or creating a note when the Activity paused.
-             * The Activity should re-display the text that had been retrieved previously, but
-             * it should not move the cursor. This helps the user to continue editing or entering.
-             */
-
-            // Gets the note text from the Cursor and puts it in the TextView, but doesn't change
-            // the text cursor's position.
-            int colNoteIndex = mCursor.getColumnIndex(NotePad.Notes.COLUMN_NAME_NOTE);
-            String note = mCursor.getString(colNoteIndex);
-            mText.setTextKeepState(note);
-
-            // Stores the original note text, to allow the user to revert changes.
-            if (mOriginalContent == null) {
-                mOriginalContent = note;
-            }
-
-        /*
-         * Something is wrong. The Cursor should always contain data. Report an error in the
-         * note.
-         */
+            mOriginalTitle = savedInstanceState.getString(ORIGINAL_TITLE);
+            mOriginalColor = savedInstanceState.getInt(ORIGINAL_COLOR, 0);
+            mOriginalImages = savedInstanceState.getString(ORIGINAL_IMAGES, "");
         } else {
-            setTitle(getText(R.string.error_title));
-            mText.setText(getText(R.string.error_message));
+            mOriginalContent = mText.getText().toString();
+            mOriginalTitle = mTitleEdit.getText().toString();
+            mOriginalColor = mColor;
+            mOriginalImages = NoteImages.join(mImages);
         }
+
+        buildPalette();
+        applyColor();
+        refreshImages();
+
+        mHeaderLabel.setText(mState == STATE_EDIT
+                ? getString(R.string.title_edit) : getString(R.string.title_create));
+
+        findViewById(R.id.btn_back).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveAndFinish();
+            }
+        });
+
+        // Android 13 起系统返回走 OnBackInvokedCallback（Android 16 起默认启用预测式返回），
+        // 只重写 onBackPressed 会收不到手势返回，这里补一个注册。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    new OnBackInvokedCallback() {
+                        @Override
+                        public void onBackInvoked() {
+                            saveAndFinish();
+                        }
+                    });
+        }
+
+        findViewById(R.id.btn_save).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                saveAndFinish();
+            }
+        });
+
+        findViewById(R.id.btn_more).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showMoreMenu(v);
+            }
+        });
+
+        findViewById(R.id.btn_add_image).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickImages();
+            }
+        });
     }
 
-    /**
-     * This method is called when an Activity loses focus during its normal operation, and is then
-     * later on killed. The Activity has a chance to save its state so that the system can restore
-     * it.
-     *
-     * Notice that this method isn't a normal part of the Activity lifecycle. It won't be called
-     * if the user simply navigates away from the Activity.
-     */
+    /** 从数据库游标读取标题、正文、颜色、图片 */
+    private void loadFromCursor() {
+        if (mCursor == null) {
+            mHeaderLabel.setText(getString(R.string.error_title));
+            mText.setText(getString(R.string.error_message));
+            return;
+        }
+        if (!mCursor.moveToFirst()) {
+            return;
+        }
+        String title = mCursor.getString(
+                mCursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_TITLE));
+        String note = mCursor.getString(
+                mCursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_NOTE));
+        mColor = mCursor.getInt(
+                mCursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_COLOR));
+        String images = mCursor.getString(
+                mCursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_IMAGES));
+
+        String shownTitle = title == null ? "" : title;
+        // 新建笔记时 Provider 会写入默认标题 "<Untitled>"，这里留空以显示"标题"提示
+        if (mState == STATE_INSERT && "<Untitled>".equals(shownTitle)) {
+            shownTitle = "";
+        }
+        mTitleEdit.setTextKeepState(shownTitle);
+        mText.setTextKeepState(note == null ? "" : note);
+
+        mImages.clear();
+        mImages.addAll(NoteImages.split(images));
+    }
+
     @Override
     protected void onSaveInstanceState(Bundle outState) {
-        // Save away the original text, so we still have it if the activity
-        // needs to be killed while paused.
+        super.onSaveInstanceState(outState);
         outState.putString(ORIGINAL_CONTENT, mOriginalContent);
+        outState.putString(ORIGINAL_TITLE, mOriginalTitle);
+        outState.putInt(ORIGINAL_COLOR, mOriginalColor);
+        outState.putString(ORIGINAL_IMAGES, mOriginalImages);
     }
 
     /**
-     * This method is called when the Activity loses focus.
-     *
-     * For Activity objects that edit information, onPause() may be the one place where changes are
-     * saved. The Android application model is predicated on the idea that "save" and "exit" aren't
-     * required actions. When users navigate away from an Activity, they shouldn't have to go back
-     * to it to complete their work. The act of going away should save everything and leave the
-     * Activity in a state where Android can destroy it if necessary.
-     *
-     * If the user hasn't done anything, then this deletes or clears out the note, otherwise it
-     * writes the user's work to the provider.
+     * 离开页面自动保存（草稿保护）。
+     * 只有在「保存并退出」流程中才跳过，避免重复写库。
      */
     @Override
     protected void onPause() {
         super.onPause();
-
-        /*
-         * Tests to see that the query operation didn't fail (see onCreate()). The Cursor object
-         * will exist, even if no records were returned, unless the query failed because of some
-         * exception or error.
-         *
-         */
-        if (mCursor != null) {
-
-            // Get the current note text.
-            String text = mText.getText().toString();
-            int length = text.length();
-
-            /*
-             * If the Activity is in the midst of finishing and there is no text in the current
-             * note, returns a result of CANCELED to the caller, and deletes the note. This is done
-             * even if the note was being edited, the assumption being that the user wanted to
-             * "clear out" (delete) the note.
-             */
-            if (isFinishing() && (length == 0)) {
-                setResult(RESULT_CANCELED);
-                deleteNote();
-
-                /*
-                 * Writes the edits to the provider. The note has been edited if an existing note was
-                 * retrieved into the editor *or* if a new note was inserted. In the latter case,
-                 * onCreate() inserted a new empty note into the provider, and it is this new note
-                 * that is being edited.
-                 */
-            } else if (mState == STATE_EDIT) {
-                // Creates a map to contain the new values for the columns
-                updateNote(text, null);
-            } else if (mState == STATE_INSERT) {
-                updateNote(text, text);
-                mState = STATE_EDIT;
-          }
+        if (!mFinishing) {
+            autoSave();
         }
-    }
-
-    /**
-     * This method is called when the user clicks the device's Menu button the first time for
-     * this Activity. Android passes in a Menu object that is populated with items.
-     *
-     * Builds the menus for editing and inserting, and adds in alternative actions that
-     * registered themselves to handle the MIME types for this application.
-     *
-     * @param menu A Menu object to which items should be added.
-     * @return True to display the menu.
-     */
-    @Override
-    public boolean onCreateOptionsMenu(Menu menu) {
-        // Inflate menu from XML resource
-        MenuInflater inflater = getMenuInflater();
-        inflater.inflate(R.menu.editor_options_menu, menu);
-
-        // Only add extra menu items for a saved note 
-        if (mState == STATE_EDIT) {
-            // Append to the
-            // menu items for any other activities that can do stuff with it
-            // as well.  This does a query on the system for any activities that
-            // implement the ALTERNATIVE_ACTION for our data, adding a menu item
-            // for each one that is found.
-            Intent intent = new Intent(null, mUri);
-            intent.addCategory(Intent.CATEGORY_ALTERNATIVE);
-            menu.addIntentOptions(Menu.CATEGORY_ALTERNATIVE, 0, 0,
-                    new ComponentName(this, NoteEditor.class), null, intent, 0, null);
-        }
-
-        return super.onCreateOptionsMenu(menu);
     }
 
     @Override
-    public boolean onPrepareOptionsMenu(Menu menu) {
-        // Check if note has changed and enable/disable the revert option
-        int colNoteIndex = mCursor.getColumnIndex(NotePad.Notes.COLUMN_NAME_NOTE);
-        String savedNote = mCursor.getString(colNoteIndex);
-        String currentNote = mText.getText().toString();
-        if (savedNote.equals(currentNote)) {
-            menu.findItem(R.id.menu_revert).setVisible(false);
-        } else {
-            menu.findItem(R.id.menu_revert).setVisible(true);
-        }
-        return super.onPrepareOptionsMenu(menu);
-    }
-
-    /**
-     * This method is called when a menu item is selected. Android passes in the selected item.
-     * The switch statement in this method calls the appropriate method to perform the action the
-     * user chose.
-     *
-     * @param item The selected MenuItem
-     * @return True to indicate that the item was processed, and no further work is necessary. False
-     * to proceed to further processing as indicated in the MenuItem object.
-     */
-    @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        // Handle all of the possible menu actions.
-        int id = item.getItemId();
-        if(id== R.id.menu_save) {
-            String text = mText.getText().toString();
-            updateNote(text, null);
-            finish();
-        } else if (id == R.id.menu_delete) {
-            deleteNote();
-            finish();
-        } else if (id == R.id.menu_revert) {
-            cancelNote();
-        }
-        return super.onOptionsItemSelected(item);
-    }
-
-//BEGIN_INCLUDE(paste)
-    /**
-     * A helper method that replaces the note's data with the contents of the clipboard.
-     */
-    private final void performPaste() {
-
-        // Gets a handle to the Clipboard Manager
-        ClipboardManager clipboard = (ClipboardManager)
-                getSystemService(Context.CLIPBOARD_SERVICE);
-
-        // Gets a content resolver instance
-        ContentResolver cr = getContentResolver();
-
-        // Gets the clipboard data from the clipboard
-        ClipData clip = clipboard.getPrimaryClip();
-        if (clip != null) {
-
-            String text=null;
-            String title=null;
-
-            // Gets the first item from the clipboard data
-            ClipData.Item item = clip.getItemAt(0);
-
-            // Tries to get the item's contents as a URI pointing to a note
-            Uri uri = item.getUri();
-
-            // Tests to see that the item actually is an URI, and that the URI
-            // is a content URI pointing to a provider whose MIME type is the same
-            // as the MIME type supported by the Note pad provider.
-            if (uri != null && NotePad.Notes.CONTENT_ITEM_TYPE.equals(cr.getType(uri))) {
-
-                // The clipboard holds a reference to data with a note MIME type. This copies it.
-                Cursor orig = cr.query(
-                        uri,            // URI for the content provider
-                        PROJECTION,     // Get the columns referred to in the projection
-                        null,           // No selection variables
-                        null,           // No selection variables, so no criteria are needed
-                        null            // Use the default sort order
-                );
-
-                // If the Cursor is not null, and it contains at least one record
-                // (moveToFirst() returns true), then this gets the note data from it.
-                if (orig != null) {
-                    if (orig.moveToFirst()) {
-                        int colNoteIndex = mCursor.getColumnIndex(NotePad.Notes.COLUMN_NAME_NOTE);
-                        int colTitleIndex = mCursor.getColumnIndex(NotePad.Notes.COLUMN_NAME_TITLE);
-                        text = orig.getString(colNoteIndex);
-                        title = orig.getString(colTitleIndex);
-                    }
-
-                    // Closes the cursor.
-                    orig.close();
-                }
-            }
-
-            // If the contents of the clipboard wasn't a reference to a note, then
-            // this converts whatever it is to text.
-            if (text == null) {
-                text = item.coerceToText(this).toString();
-            }
-
-            // Updates the current note with the retrieved title and text.
-            updateNote(text, title);
-        }
-    }
-//END_INCLUDE(paste)
-
-    /**
-     * Replaces the current note contents with the text and title provided as arguments.
-     * @param text The new note contents to use.
-     * @param title The new note title to use
-     */
-    private final void updateNote(String text, String title) {
-
-        // Sets up a map to contain values to be updated in the provider.
-        ContentValues values = new ContentValues();
-        values.put(NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE, System.currentTimeMillis());
-
-        // If the action is to insert a new note, this creates an initial title for it.
-        if (mState == STATE_INSERT) {
-
-            // If no title was provided as an argument, create one from the note text.
-            if (title == null) {
-  
-                // Get the note's length
-                int length = text.length();
-
-                // Sets the title by getting a substring of the text that is 31 characters long
-                // or the number of characters in the note plus one, whichever is smaller.
-                title = text.substring(0, Math.min(30, length));
-  
-                // If the resulting length is more than 30 characters, chops off any
-                // trailing spaces
-                if (length > 30) {
-                    int lastSpace = title.lastIndexOf(' ');
-                    if (lastSpace > 0) {
-                        title = title.substring(0, lastSpace);
-                    }
-                }
-            }
-            // In the values map, sets the value of the title
-            values.put(NotePad.Notes.COLUMN_NAME_TITLE, title);
-        } else if (title != null) {
-            // In the values map, sets the value of the title
-            values.put(NotePad.Notes.COLUMN_NAME_TITLE, title);
-        }
-
-        // This puts the desired notes text into the map.
-        values.put(NotePad.Notes.COLUMN_NAME_NOTE, text);
-
-        /*
-         * Updates the provider with the new values in the map. The ListView is updated
-         * automatically. The provider sets this up by setting the notification URI for
-         * query Cursor objects to the incoming URI. The content resolver is thus
-         * automatically notified when the Cursor for the URI changes, and the UI is
-         * updated.
-         * Note: This is being done on the UI thread. It will block the thread until the
-         * update completes. In a sample app, going against a simple provider based on a
-         * local database, the block will be momentary, but in a real app you should use
-         * android.content.AsyncQueryHandler or android.os.AsyncTask.
-         */
-        getContentResolver().update(
-                mUri,    // The URI for the record to update.
-                values,  // The map of column names and new values to apply to them.
-                null,    // No selection criteria are used, so no where columns are necessary.
-                null     // No where columns are used, so no where arguments are necessary.
-            );
-
-
-    }
-
-    /**
-     * This helper method cancels the work done on a note.  It deletes the note if it was
-     * newly created, or reverts to the original text of the note i
-     */
-    private final void cancelNote() {
-        if (mCursor != null) {
-            if (mState == STATE_EDIT) {
-                // Put the original note text back into the database
-                mCursor.close();
-                mCursor = null;
-                ContentValues values = new ContentValues();
-                values.put(NotePad.Notes.COLUMN_NAME_NOTE, mOriginalContent);
-                getContentResolver().update(mUri, values, null, null);
-            } else if (mState == STATE_INSERT) {
-                // We inserted an empty note, make sure to delete it
-                deleteNote();
-            }
-        }
-        setResult(RESULT_CANCELED);
-        finish();
-    }
-
-    /**
-     * Take care of deleting a note.  Simply deletes the entry.
-     */
-    private final void deleteNote() {
+    protected void onDestroy() {
+        super.onDestroy();
         if (mCursor != null) {
             mCursor.close();
             mCursor = null;
-            getContentResolver().delete(mUri, null, null);
-            mText.setText("");
         }
+    }
+
+    @Override
+    public void onBackPressed() {
+        saveAndFinish();
+    }
+
+    // ------------------------------------------------------------------
+    // 保存
+    // ------------------------------------------------------------------
+
+    /** 静默保存当前内容（不改状态机、不退出） */
+    private void autoSave() {
+        if (mCursor == null || mUri == null) {
+            return;
+        }
+        String body = mText.getText().toString();
+        String title = mTitleEdit.getText().toString().trim();
+
+        // 完全空白的草稿不写库，交给 saveAndFinish 清理
+        if (TextUtils.isEmpty(body) && TextUtils.isEmpty(title) && mImages.isEmpty()) {
+            return;
+        }
+
+        ContentValues values = new ContentValues();
+        values.put(NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE, System.currentTimeMillis());
+        if (mState == STATE_INSERT) {
+            values.put(NotePad.Notes.COLUMN_NAME_TITLE, buildTitle(title, body));
+        } else if (title.length() > 0) {
+            values.put(NotePad.Notes.COLUMN_NAME_TITLE, title);
+        }
+        values.put(NotePad.Notes.COLUMN_NAME_NOTE, body);
+        values.put(NotePad.Notes.COLUMN_NAME_COLOR, mColor);
+        values.put(NotePad.Notes.COLUMN_NAME_IMAGES, NoteImages.join(mImages));
+
+        getContentResolver().update(mUri, values, null, null);
+        mState = STATE_EDIT;
+    }
+
+    /** 标题为空时，取正文第一行的前 30 个字符作为标题 */
+    private String buildTitle(String title, String body) {
+        if (title != null && title.length() > 0) {
+            return title;
+        }
+        String firstLine = body == null ? "" : body.trim();
+        int newline = firstLine.indexOf('\n');
+        if (newline > 0) {
+            firstLine = firstLine.substring(0, newline);
+        }
+        if (firstLine.length() > 30) {
+            firstLine = firstLine.substring(0, 30);
+        }
+        return firstLine;
+    }
+
+    /** 保存并返回列表；空白新建笔记会被丢弃 */
+    private void saveAndFinish() {
+        mFinishing = true;
+
+        if (mCursor != null && mUri != null) {
+            String body = mText.getText().toString();
+            String title = mTitleEdit.getText().toString().trim();
+
+            // 只改了颜色但没写内容，也算空白草稿（否则会留下一条空笔记）
+            boolean empty = TextUtils.isEmpty(body) && TextUtils.isEmpty(title)
+                    && mImages.isEmpty();
+
+            if (empty) {
+                NoteImages.deleteAll(this, NoteImages.join(mImages));
+                getContentResolver().delete(mUri, null, null);
+                setResult(RESULT_CANCELED);
+            } else {
+                ContentValues values = new ContentValues();
+                values.put(NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE,
+                        System.currentTimeMillis());
+                values.put(NotePad.Notes.COLUMN_NAME_TITLE, buildTitle(title, body));
+                values.put(NotePad.Notes.COLUMN_NAME_NOTE, body);
+                values.put(NotePad.Notes.COLUMN_NAME_COLOR, mColor);
+                values.put(NotePad.Notes.COLUMN_NAME_IMAGES, NoteImages.join(mImages));
+                getContentResolver().update(mUri, values, null, null);
+                setResult(RESULT_OK);
+            }
+        }
+
+        finish();
+    }
+
+    // ------------------------------------------------------------------
+    // 顶栏「更多」：撤销更改 / 删除
+    // ------------------------------------------------------------------
+
+    private void showMoreMenu(View anchor) {
+        PopupMenu popup = new PopupMenu(this, anchor);
+        MenuInflater inflater = getMenuInflater();
+        inflater.inflate(R.menu.editor_options_menu, popup.getMenu());
+        popup.getMenu().findItem(R.id.menu_save).setVisible(false);
+
+        popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
+            @Override
+            public boolean onMenuItemClick(MenuItem item) {
+                int id = item.getItemId();
+                if (id == R.id.menu_revert) {
+                    revertChanges();
+                    return true;
+                } else if (id == R.id.menu_delete) {
+                    confirmDelete();
+                    return true;
+                }
+                return false;
+            }
+        });
+        popup.show();
+    }
+
+    private void revertChanges() {
+        mTitleEdit.setText(mOriginalTitle == null ? "" : mOriginalTitle);
+        mText.setText(mOriginalContent == null ? "" : mOriginalContent);
+
+        // 还原图片，删掉本次新导入的文件
+        List<String> original = NoteImages.split(mOriginalImages);
+        for (String name : new ArrayList<String>(mImages)) {
+            if (!original.contains(name)) {
+                NoteImages.delete(this, name);
+            }
+        }
+        mImages.clear();
+        mImages.addAll(original);
+
+        setColor(mOriginalColor, false);
+        refreshImages();
+
+        ContentValues values = new ContentValues();
+        values.put(NotePad.Notes.COLUMN_NAME_TITLE, mOriginalTitle);
+        values.put(NotePad.Notes.COLUMN_NAME_NOTE, mOriginalContent);
+        values.put(NotePad.Notes.COLUMN_NAME_COLOR, mOriginalColor);
+        values.put(NotePad.Notes.COLUMN_NAME_IMAGES, mOriginalImages);
+        values.put(NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE, System.currentTimeMillis());
+        getContentResolver().update(mUri, values, null, null);
+    }
+
+    private void confirmDelete() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_delete_title)
+                .setMessage(getString(R.string.dialog_delete_message,
+                        buildTitle(mTitleEdit.getText().toString(),
+                                mText.getText().toString())))
+                .setPositiveButton(R.string.dialog_delete_ok,
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                mFinishing = true;
+                                NoteImages.deleteAll(NoteEditor.this, NoteImages.join(mImages));
+                                if (mUri != null) {
+                                    getContentResolver().delete(mUri, null, null);
+                                }
+                                setResult(RESULT_CANCELED);
+                                finish();
+                            }
+                        })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------
+    // 颜色
+    // ------------------------------------------------------------------
+
+    /** 生成底部色板 */
+    private void buildPalette() {
+        mPalette.removeAllViews();
+        mPaletteDots.clear();
+
+        // 9 个圆点 + 左侧「图片」按钮要在一行内放下，不留横向滚动
+        int size = dp(26);
+        int margin = dp(4);
+        for (int i = 0; i < NoteColors.COLORS.length; i++) {
+            final int index = i;
+            View dot = new View(this);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+            lp.setMargins(margin, 0, margin, 0);
+            dot.setLayoutParams(lp);
+            dot.setBackground(NoteColors.dotDrawable(this, NoteColors.color(i), i == mColor));
+            dot.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    setColor(index, true);
+                }
+            });
+            mPalette.addView(dot);
+            mPaletteDots.add(dot);
+        }
+    }
+
+    private void setColor(int index, boolean save) {
+        mColor = index;
+        applyColor();
+        for (int i = 0; i < mPaletteDots.size(); i++) {
+            mPaletteDots.get(i).setBackground(
+                    NoteColors.dotDrawable(this, NoteColors.color(i), i == mColor));
+        }
+        if (save) {
+            ContentValues values = new ContentValues();
+            values.put(NotePad.Notes.COLUMN_NAME_COLOR, mColor);
+            getContentResolver().update(mUri, values, null, null);
+        }
+    }
+
+    /** 整张编辑卡片铺满所选颜色，文字颜色随底色自动反转 */
+    private void applyColor() {
+        int fill = NoteColors.color(mColor);
+        mEditorCard.setBackground(NoteColors.cardDrawable(this, fill));
+        mTitleEdit.setTextColor(NoteColors.textPrimary(fill));
+        mText.setTextColor(NoteColors.textPrimary(fill));
+    }
+
+    // ------------------------------------------------------------------
+    // 图片
+    // ------------------------------------------------------------------
+
+    private void pickImages() {
+        if (mImages.size() >= MAX_IMAGES) {
+            Toast.makeText(this, R.string.toast_image_limit, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(intent, REQUEST_PICK_IMAGES);
+        } catch (Exception e) {
+            Toast.makeText(this, R.string.toast_image_failed, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_PICK_IMAGES || resultCode != RESULT_OK || data == null) {
+            return;
+        }
+
+        ArrayList<Uri> uris = new ArrayList<Uri>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) {
+                    uris.add(u);
+                }
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+
+        int added = 0;
+        for (Uri uri : uris) {
+            if (mImages.size() >= MAX_IMAGES) {
+                Toast.makeText(this, R.string.toast_image_limit, Toast.LENGTH_SHORT).show();
+                break;
+            }
+            String name = NoteImages.importFrom(this, uri);
+            if (name != null) {
+                mImages.add(name);
+                added++;
+            }
+        }
+
+        if (added == 0) {
+            Toast.makeText(this, R.string.toast_image_failed, Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        refreshImages();
+        // 立即落库，避免返回时丢失
+        ContentValues values = new ContentValues();
+        values.put(NotePad.Notes.COLUMN_NAME_IMAGES, NoteImages.join(mImages));
+        values.put(NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE, System.currentTimeMillis());
+        getContentResolver().update(mUri, values, null, null);
+    }
+
+    /** 重建图片缩略图条 */
+    private void refreshImages() {
+        mImagesContainer.removeAllViews();
+
+        for (final String name : mImages) {
+            ImageView thumb = new ImageView(this);
+            int size = dp(74);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+            lp.setMargins(dp(4), 0, dp(4), 0);
+            thumb.setLayoutParams(lp);
+            thumb.setBackgroundResource(R.drawable.thumb_bg);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            Bitmap bmp = NoteImages.thumb(this, name, dp(150));
+            if (bmp != null) {
+                thumb.setImageBitmap(bmp);
+            }
+            thumb.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showFullImage(name);
+                }
+            });
+            thumb.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View v) {
+                    confirmRemoveImage(name);
+                    return true;
+                }
+            });
+            mImagesContainer.addView(thumb);
+        }
+
+        mImagesScroll.setVisibility(mImages.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void showFullImage(String name) {
+        Bitmap bmp = NoteImages.full(this, name);
+        if (bmp == null) {
+            return;
+        }
+        ImageView view = new ImageView(this);
+        view.setImageBitmap(bmp);
+        view.setAdjustViewBounds(true);
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        view.setBackgroundColor(0xFF101014);
+        view.setPadding(dp(6), dp(6), dp(6), dp(6));
+
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_image_title)
+                .setView(view)
+                .setPositiveButton(R.string.button_ok, null)
+                .show();
+    }
+
+    private void confirmRemoveImage(final String name) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.dialog_remove_image_title)
+                .setPositiveButton(R.string.dialog_delete_ok,
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                mImages.remove(name);
+                                NoteImages.delete(NoteEditor.this, name);
+                                refreshImages();
+
+                                ContentValues values = new ContentValues();
+                                values.put(NotePad.Notes.COLUMN_NAME_IMAGES,
+                                        NoteImages.join(mImages));
+                                getContentResolver().update(mUri, values, null, null);
+                                Toast.makeText(NoteEditor.this, R.string.toast_image_removed,
+                                        Toast.LENGTH_SHORT).show();
+                            }
+                        })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------
+    // 粘贴
+    // ------------------------------------------------------------------
+
+    private void performPaste() {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        ContentResolver cr = getContentResolver();
+        ClipData clip = clipboard.getPrimaryClip();
+        if (clip == null) {
+            return;
+        }
+
+        String text = null;
+        ClipData.Item item = clip.getItemAt(0);
+        Uri uri = item.getUri();
+        if (uri != null && NotePad.Notes.CONTENT_ITEM_TYPE.equals(cr.getType(uri))) {
+            Cursor orig = cr.query(uri, PROJECTION, null, null, null);
+            if (orig != null) {
+                if (orig.moveToFirst()) {
+                    text = orig.getString(
+                            orig.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_NOTE));
+                }
+                orig.close();
+            }
+        }
+        if (text == null) {
+            text = item.coerceToText(this).toString();
+        }
+
+        ContentValues values = new ContentValues();
+        values.put(NotePad.Notes.COLUMN_NAME_NOTE, text);
+        values.put(NotePad.Notes.COLUMN_NAME_TITLE, buildTitle("", text));
+        values.put(NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE, System.currentTimeMillis());
+        cr.update(mUri, values, null, null);
+    }
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 }

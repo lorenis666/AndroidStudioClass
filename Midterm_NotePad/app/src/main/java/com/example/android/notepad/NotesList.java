@@ -16,115 +16,175 @@
 
 package com.example.android.notepad;
 
-import com.example.android.notepad.NotePad;
-
+import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.ListActivity;
-import android.content.ClipboardManager;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
 import android.text.Editable;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Log;
 import android.view.ContextMenu;
+import android.view.ContextMenu.ContextMenuInfo;
+import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
-import android.view.ContextMenu.ContextMenuInfo;
+import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.EditText;
+import android.widget.GridView;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.PopupMenu;
 import android.widget.SimpleCursorAdapter;
 import android.widget.TextView;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.List;
 import java.util.Locale;
 
 /**
- * Displays a list of notes. Will display notes from the {@link Uri}
- * provided in the incoming Intent if there is one, otherwise it defaults to displaying the
- * contents of the {@link NotePadProvider}.
+ * 备忘录列表（期中实验玻璃风格版）。
  *
- * 期中实验扩展内容：
- * 1. 列表条目显示“最后修改时间”时间戳 + 内容预览；
- * 2. 顶部搜索框，按标题或内容模糊查询；
- * 3. 长按菜单支持置顶 / 取消置顶，置顶笔记始终排在最前；
- * 4. 菜单支持按修改时间 / 按标题排序；
- * 5. 支持分享单条笔记、导出全部笔记（系统分享面板）。
- *
- * NOTE: Notice that the provider operations in this Activity are taking place on the UI thread.
- * This is not a good practice. It is only done here to make the code more readable.
+ * 功能：
+ * 1. 每条笔记是一张半透明玻璃卡片，卡片背景整块铺满所选颜色；
+ * 2. 卡片显示标题、修改时间与正文预览，含图片时右侧显示首图缩略图；
+ * 3. 顶部搜索胶囊按标题或内容即时过滤；
+ * 4. 支持列表 / 网格两种视图切换（记忆上次选择）；
+ * 5. 长按菜单：打开 / 拷贝 / 分享 / 置顶 / 删除，删除后可撤销；
+ * 6. 排序：按修改时间或按标题，置顶笔记始终在最前。
  */
-public class NotesList extends ListActivity {
+public class NotesList extends Activity {
 
-    // For logging and debugging
     private static final String TAG = "NotesList";
 
-    /**
-     * The columns needed by the cursor adapter
-     */
     private static final String[] PROJECTION = new String[] {
-            NotePad.Notes._ID,                              // 0
-            NotePad.Notes.COLUMN_NAME_TITLE,                // 1
-            NotePad.Notes.COLUMN_NAME_NOTE,                 // 2
-            NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE,    // 3
-            NotePad.Notes.COLUMN_NAME_PINNED,               // 4
+            NotePad.Notes._ID,
+            NotePad.Notes.COLUMN_NAME_TITLE,
+            NotePad.Notes.COLUMN_NAME_NOTE,
+            NotePad.Notes.COLUMN_NAME_CREATE_DATE,
+            NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE,
+            NotePad.Notes.COLUMN_NAME_PINNED,
+            NotePad.Notes.COLUMN_NAME_COLOR,
+            NotePad.Notes.COLUMN_NAME_IMAGES,
     };
 
-    /** The index of the title column */
-    private static final int COLUMN_INDEX_TITLE = 1;
+    private static final String PREFS = "ui_state";
+    private static final String PREF_GRID = "grid_mode";
 
-    /** 时间戳格式：yyyy-MM-dd HH:mm */
-    private static final String TIME_PATTERN = "yyyy-MM-dd HH:mm";
-
-    /** 当前排序方式 */
     private String mSortOrder = NotePad.Notes.DEFAULT_SORT_ORDER;
-
-    /** 是否按标题排序 */
     private boolean mSortByTitle = false;
-
-    /** 当前搜索关键字（为空表示不过滤） */
     private String mKeyword = "";
 
-    private SimpleCursorAdapter mAdapter;
-    private TextView mEmptyView;
+    private ListView mList;
+    private GridView mGrid;
+    private NotesAdapter mListAdapter;
+    private NotesAdapter mGridAdapter;
+    private EditText mSearch;
+    private TextView mHeaderSub;
+    private ImageButton mViewModeButton;
+    private View mEmptyState;
+    private TextView mEmptyTitle;
+    private TextView mEmptyHint;
 
-    private final SimpleDateFormat mTimeFormat = new SimpleDateFormat(TIME_PATTERN, Locale.getDefault());
+    private LinearLayout mUndoBar;
+    private TextView mUndoText;
 
-    /**
-     * onCreate is called when Android starts this Activity from scratch.
-     */
+    private boolean mGridMode = false;
+
+    /** 最近一次删除的整行数据，用于撤销 */
+    private ContentValues mPendingDeleted;
+    private String mPendingDeletedImages;
+    private final Handler mHandler = new Handler();
+    private final Runnable mHideUndo = new Runnable() {
+        @Override
+        public void run() {
+            mUndoBar.setVisibility(View.GONE);
+            showFab(true);
+            // 撤销窗口结束，真正丢掉图片文件
+            NoteImages.deleteAll(NotesList.this, mPendingDeletedImages);
+            mPendingDeleted = null;
+            mPendingDeletedImages = null;
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // The user does not need to hold down the key to use menu shortcuts.
         setDefaultKeyMode(DEFAULT_KEYS_SHORTCUT);
 
-        // If there is no data associated with the Intent, sets the data to the default URI.
         Intent intent = getIntent();
         if (intent.getData() == null) {
             intent.setData(NotePad.Notes.CONTENT_URI);
         }
 
-        // 使用自定义布局：顶部搜索框 + 笔记列表 + 空状态提示
         setContentView(R.layout.notes_list);
 
-        mEmptyView = (TextView) findViewById(R.id.empty_view);
+        mList = (ListView) findViewById(R.id.notes_list);
+        mGrid = (GridView) findViewById(R.id.notes_grid);
+        mSearch = (EditText) findViewById(R.id.search);
+        mHeaderSub = (TextView) findViewById(R.id.header_sub);
+        mViewModeButton = (ImageButton) findViewById(R.id.btn_view_mode);
+        mEmptyState = findViewById(R.id.empty_state);
+        mEmptyTitle = (TextView) findViewById(R.id.empty_title);
+        mEmptyHint = (TextView) findViewById(R.id.empty_hint);
+        mUndoBar = (LinearLayout) findViewById(R.id.undo_bar);
+        mUndoText = (TextView) findViewById(R.id.undo_text);
 
-        // 搜索框：输入即过滤（按标题或内容）
-        EditText search = (EditText) findViewById(R.id.search);
-        search.addTextChangedListener(new TextWatcher() {
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        mGridMode = prefs.getBoolean(PREF_GRID, false);
+
+        mListAdapter = new NotesAdapter(this, R.layout.noteslist_item);
+        mGridAdapter = new NotesAdapter(this, R.layout.notes_grid_item);
+        mList.setAdapter(mListAdapter);
+        mGrid.setAdapter(mGridAdapter);
+
+        // 清理异常退出留下的空白草稿（没有标题、没有正文、没有图片）
+        getContentResolver().delete(getIntent().getData(),
+                "(title IS NULL OR title='' OR title='<Untitled>')"
+                        + " AND (note IS NULL OR note='')"
+                        + " AND (images IS NULL OR images='')", null);
+
+        mViewModeButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setGridMode(!mGridMode);
+            }
+        });
+
+        findViewById(R.id.btn_more).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showOptionsMenu(v);
+            }
+        });
+
+        findViewById(R.id.fab).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(Intent.ACTION_INSERT, getIntent().getData()));
+            }
+        });
+
+        mSearch.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
             }
@@ -140,69 +200,60 @@ public class NotesList extends ListActivity {
             }
         });
 
-        // 列表适配器：标题 + （时间戳 + 内容预览）
-        mAdapter = new SimpleCursorAdapter(
-                this,
-                R.layout.noteslist_item,
-                null,
-                new String[] {
-                        NotePad.Notes.COLUMN_NAME_TITLE,
-                        NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE
-                },
-                new int[] { R.id.note_title, R.id.note_sub },
-                0
-        );
-
-        mAdapter.setViewBinder(new SimpleCursorAdapter.ViewBinder() {
+        mUndoBar.setOnClickListener(new View.OnClickListener() {
             @Override
-            public boolean setViewValue(View view, Cursor cursor, int columnIndex) {
-                String title = cursor.getString(
-                        cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_TITLE));
-                String note = cursor.getString(
-                        cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_NOTE));
-                long modified = cursor.getLong(
-                        cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE));
-                boolean pinned = cursor.getInt(
-                        cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_PINNED)) == 1;
-
-                if (view.getId() == R.id.note_title) {
-                    String shown = (title == null || title.trim().length() == 0)
-                            ? getString(R.string.title_untitled) : title;
-                    ((TextView) view).setText((pinned ? "★ " : "") + shown);
-                    return true;
-                } else if (view.getId() == R.id.note_sub) {
-                    String preview = note == null ? "" : note.replace('\n', ' ').trim();
-                    if (preview.length() > 28) {
-                        preview = preview.substring(0, 28) + "…";
-                    }
-                    // 时间戳（必做项 1）
-                    String text = mTimeFormat.format(new Date(modified));
-                    if (preview.length() > 0) {
-                        text = text + "    " + preview;
-                    }
-                    ((TextView) view).setText(text);
-                    return true;
-                }
-                return false;
+            public void onClick(View v) {
+                undoDelete();
             }
         });
 
-        setListAdapter(mAdapter);
+        registerForContextMenu(mList);
+        registerForContextMenu(mGrid);
 
-        getListView().setOnCreateContextMenuListener(this);
-        getListView().setEmptyView(mEmptyView);
+        mGrid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                openNote(position, id);
+            }
+        });
+
+        mList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                openNote(position, id);
+            }
+        });
+
+        setGridMode(mGridMode);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // 从编辑页返回、或数据发生变化后刷新列表
+        requery();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // 页面不可见时不必再挂着撤销条
+        mUndoBar.setVisibility(View.GONE);
+        mHandler.removeCallbacks(mHideUndo);
+    }
+
+    /** 切换列表 / 网格视图 */
+    private void setGridMode(boolean grid) {
+        mGridMode = grid;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(PREF_GRID, grid).apply();
+
+        mViewModeButton.setImageResource(grid ? R.drawable.ic_rows : R.drawable.ic_grid);
+        mList.setVisibility(grid ? View.GONE : View.VISIBLE);
+        mGrid.setVisibility(grid ? View.VISIBLE : View.GONE);
         requery();
     }
 
     /**
-     * 按当前的关键字和排序方式重新查询列表。
-     * 关键字非空时使用 “title LIKE ? OR note LIKE ?”，实现按标题或内容查询（必做项 2）。
+     * 按当前关键字、排序方式重新查询，并刷新列表/网格与空状态。
      */
     private void requery() {
         String selection = null;
@@ -215,144 +266,117 @@ public class NotesList extends ListActivity {
         }
 
         Cursor cursor = getContentResolver().query(
-                getIntent().getData(),
-                PROJECTION,
-                selection,
-                selectionArgs,
-                mSortOrder
-        );
-
-        if (cursor != null) {
-            mAdapter.changeCursor(cursor);
-            mEmptyView.setText(mKeyword.length() > 0
-                    ? getString(R.string.empty_search)
-                    : getString(R.string.empty_notes));
-        }
-    }
-
-    @Override
-    public boolean onCreateOptionsMenu(Menu menu) {
-        // Inflate menu from XML resource
-        MenuInflater inflater = getMenuInflater();
-        inflater.inflate(R.menu.list_options_menu, menu);
-
-        // Generate any additional actions that can be performed on the overall list.
-        Intent intent = new Intent(null, getIntent().getData());
-        intent.addCategory(Intent.CATEGORY_ALTERNATIVE);
-        menu.addIntentOptions(Menu.CATEGORY_ALTERNATIVE, 0, 0,
-                new ComponentName(this, NotesList.class), null, intent, 0, null);
-
-        return super.onCreateOptionsMenu(menu);
-    }
-
-    @Override
-    public boolean onPrepareOptionsMenu(Menu menu) {
-        super.onPrepareOptionsMenu(menu);
-
-        // The paste menu item is enabled if there is data on the clipboard.
-        ClipboardManager clipboard = (ClipboardManager)
-                getSystemService(Context.CLIPBOARD_SERVICE);
-        MenuItem mPasteItem = menu.findItem(R.id.menu_paste);
-        if (mPasteItem != null) {
-            mPasteItem.setEnabled(clipboard.hasPrimaryClip());
+                getIntent().getData(), PROJECTION, selection, selectionArgs, mSortOrder);
+        if (cursor == null) {
+            return;
         }
 
-        // 排序菜单的当前状态：在选中的方式标题后打勾
-        MenuItem sortTime = menu.findItem(R.id.menu_sort_time);
-        MenuItem sortTitle = menu.findItem(R.id.menu_sort_title);
-        if (sortTime != null) {
-            sortTime.setTitle(mSortByTitle
-                    ? getString(R.string.menu_sort_time)
-                    : getString(R.string.menu_sort_time) + "  ✓");
+        int count = cursor.getCount();
+
+        // 两个适配器各持有自己的游标，切换视图时不互相干扰
+        if (mGridMode) {
+            mListAdapter.changeCursor(null);
+            mGridAdapter.changeCursor(cursor);
+            mGrid.setAdapter(mGridAdapter);
+        } else {
+            mGridAdapter.changeCursor(null);
+            mListAdapter.changeCursor(cursor);
+            mList.setAdapter(mListAdapter);
         }
-        if (sortTitle != null) {
-            sortTitle.setTitle(mSortByTitle
-                    ? getString(R.string.menu_sort_title) + "  ✓"
-                    : getString(R.string.menu_sort_title));
-        }
 
-        // Gets the number of notes currently being displayed.
-        final boolean haveItems = getListAdapter().getCount() > 0;
+        // 头部计数
+        mHeaderSub.setText(mKeyword.length() > 0
+                ? getString(R.string.note_count_search, count)
+                : getString(R.string.note_count, count));
 
-        if (haveItems) {
-            // This is the selected item.
-            Uri uri = ContentUris.withAppendedId(getIntent().getData(), getSelectedItemId());
-
-            Intent[] specifics = new Intent[1];
-            specifics[0] = new Intent(Intent.ACTION_EDIT, uri);
-
-            MenuItem[] items = new MenuItem[1];
-            Intent intent = new Intent(null, uri);
-            intent.addCategory(Intent.CATEGORY_ALTERNATIVE);
-
-            menu.addIntentOptions(
-                Menu.CATEGORY_ALTERNATIVE,
-                Menu.NONE,
-                Menu.NONE,
-                null,
-                specifics,
-                intent,
-                Menu.NONE,
-                items
-            );
-
-            if (items[0] != null) {
-                items[0].setShortcut('1', 'e');
+        // 空状态
+        if (count == 0) {
+            mEmptyState.setVisibility(View.VISIBLE);
+            if (mKeyword.length() > 0) {
+                mEmptyTitle.setText(R.string.empty_search);
+                mEmptyHint.setText("");
+            } else {
+                mEmptyTitle.setText(R.string.empty_title);
+                mEmptyHint.setText(R.string.empty_notes);
             }
         } else {
-            menu.removeGroup(Menu.CATEGORY_ALTERNATIVE);
+            mEmptyState.setVisibility(View.GONE);
         }
-
-        return true;
     }
 
-    @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        int id = item.getItemId();
-        if (id == R.id.menu_add) {
-            startActivity(new Intent(Intent.ACTION_INSERT, getIntent().getData()));
-            return true;
-        } else if (id == R.id.menu_paste) {
-            startActivity(new Intent(Intent.ACTION_PASTE, getIntent().getData()));
-            return true;
-        } else if (id == R.id.menu_sort_time) {
-            mSortByTitle = false;
-            mSortOrder = NotePad.Notes.DEFAULT_SORT_ORDER;
-            requery();
-            return true;
-        } else if (id == R.id.menu_sort_title) {
-            mSortByTitle = true;
-            mSortOrder = NotePad.Notes.TITLE_SORT_ORDER;
-            requery();
-            return true;
-        } else if (id == R.id.menu_export_all) {
-            exportAllNotes();
-            return true;
+    /** 顶部「更多」：新建 / 粘贴 / 排序 / 导出 */
+    private void showOptionsMenu(View anchor) {
+        PopupMenu popup = new PopupMenu(this, anchor);
+        popup.getMenuInflater().inflate(R.menu.list_options_menu, popup.getMenu());
+
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        MenuItem paste = popup.getMenu().findItem(R.id.menu_paste);
+        if (paste != null) {
+            paste.setVisible(clipboard.hasPrimaryClip());
         }
-        return super.onOptionsItemSelected(item);
+
+        // 排序方式后面打勾
+        MenuItem sortTime = popup.getMenu().findItem(R.id.menu_sort_time);
+        MenuItem sortTitle = popup.getMenu().findItem(R.id.menu_sort_title);
+        if (sortTime != null) {
+            sortTime.setTitle(getString(R.string.menu_sort_time) + (mSortByTitle ? "" : "  ✓"));
+        }
+        if (sortTitle != null) {
+            sortTitle.setTitle(getString(R.string.menu_sort_title) + (mSortByTitle ? "  ✓" : ""));
+        }
+
+        popup.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
+            @Override
+            public boolean onMenuItemClick(MenuItem item) {
+                int id = item.getItemId();
+                if (id == R.id.menu_add) {
+                    startActivity(new Intent(Intent.ACTION_INSERT, getIntent().getData()));
+                    return true;
+                } else if (id == R.id.menu_paste) {
+                    startActivity(new Intent(Intent.ACTION_PASTE, getIntent().getData()));
+                    return true;
+                } else if (id == R.id.menu_sort_time) {
+                    mSortByTitle = false;
+                    mSortOrder = NotePad.Notes.DEFAULT_SORT_ORDER;
+                    requery();
+                    return true;
+                } else if (id == R.id.menu_sort_title) {
+                    mSortByTitle = true;
+                    mSortOrder = NotePad.Notes.TITLE_SORT_ORDER;
+                    requery();
+                    return true;
+                } else if (id == R.id.menu_export_all) {
+                    exportAllNotes();
+                    return true;
+                }
+                return false;
+            }
+        });
+
+        // 兼容旧版入口：仍然允许外部 Activity 追加的替代动作
+        Intent intent = new Intent(null, getIntent().getData());
+        intent.addCategory(Intent.CATEGORY_ALTERNATIVE);
+        popup.getMenu().addIntentOptions(Menu.CATEGORY_ALTERNATIVE, 0, 0,
+                new ComponentName(this, NotesList.class), null, intent, 0, null);
+
+        popup.show();
     }
 
-    /**
-     * 导出全部笔记：把当前数据库里的所有笔记拼成文本，交给系统分享面板。
-     */
+    /** 导出全部笔记为纯文本分享 */
     private void exportAllNotes() {
         Cursor cursor = getContentResolver().query(
                 getIntent().getData(), PROJECTION, null, null, NotePad.Notes.DEFAULT_SORT_ORDER);
         if (cursor == null) {
             return;
         }
-
         StringBuilder sb = new StringBuilder();
         int titleIndex = cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_TITLE);
         int noteIndex = cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_NOTE);
         int modifiedIndex = cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE);
-
         while (cursor.moveToNext()) {
-            String title = cursor.getString(titleIndex);
-            String note = cursor.getString(noteIndex);
-            sb.append("【").append(title == null ? "" : title).append("】\n");
-            sb.append(mTimeFormat.format(new Date(cursor.getLong(modifiedIndex)))).append("\n");
-            sb.append(note == null ? "" : note).append("\n\n");
+            sb.append("【").append(nullToEmpty(cursor.getString(titleIndex))).append("】\n");
+            sb.append(formatFullTime(cursor.getLong(modifiedIndex))).append("\n");
+            sb.append(nullToEmpty(cursor.getString(noteIndex))).append("\n\n");
         }
         cursor.close();
 
@@ -367,9 +391,6 @@ public class NotesList extends ListActivity {
         startActivity(Intent.createChooser(send, getString(R.string.menu_export_all)));
     }
 
-    /**
-     * 分享单条笔记。
-     */
     private void shareNote(Uri noteUri) {
         Cursor cursor = getContentResolver().query(noteUri, PROJECTION, null, null, null);
         if (cursor == null) {
@@ -379,23 +400,26 @@ public class NotesList extends ListActivity {
         String note = "";
         long modified = 0L;
         if (cursor.moveToFirst()) {
-            title = cursor.getString(cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_TITLE));
-            note = cursor.getString(cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_NOTE));
+            title = nullToEmpty(cursor.getString(
+                    cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_TITLE)));
+            note = nullToEmpty(cursor.getString(
+                    cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_NOTE)));
             modified = cursor.getLong(
                     cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE));
         }
         cursor.close();
 
-        String text = "【" + (title == null ? "" : title) + "】\n"
-                + mTimeFormat.format(new Date(modified)) + "\n\n"
-                + (note == null ? "" : note);
-
+        String text = "【" + title + "】\n" + formatFullTime(modified) + "\n\n" + note;
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/plain");
-        send.putExtra(Intent.EXTRA_SUBJECT, title == null ? "" : title);
+        send.putExtra(Intent.EXTRA_SUBJECT, title);
         send.putExtra(Intent.EXTRA_TEXT, text);
         startActivity(Intent.createChooser(send, getString(R.string.menu_share)));
     }
+
+    // ------------------------------------------------------------------
+    // 长按菜单
+    // ------------------------------------------------------------------
 
     @Override
     public void onCreateContextMenu(ContextMenu menu, View view, ContextMenuInfo menuInfo) {
@@ -407,7 +431,7 @@ public class NotesList extends ListActivity {
             return;
         }
 
-        Cursor cursor = (Cursor) getListAdapter().getItem(info.position);
+        Cursor cursor = getCursorAt(info.position);
         if (cursor == null) {
             return;
         }
@@ -415,10 +439,10 @@ public class NotesList extends ListActivity {
         MenuInflater inflater = getMenuInflater();
         inflater.inflate(R.menu.list_context_menu, menu);
 
-        // 菜单标题为笔记标题
-        menu.setHeaderTitle(cursor.getString(COLUMN_INDEX_TITLE));
+        String title = cursor.getString(
+                cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_TITLE));
+        menu.setHeaderTitle(TextUtils.isEmpty(title) ? getString(R.string.title_untitled) : title);
 
-        // 置顶项的文案随当前状态切换
         boolean pinned = cursor.getInt(
                 cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_PINNED)) == 1;
         MenuItem pinItem = menu.findItem(R.id.context_pin);
@@ -426,9 +450,8 @@ public class NotesList extends ListActivity {
             pinItem.setTitle(pinned ? R.string.menu_unpin : R.string.menu_pin);
         }
 
-        // 追加其它可以处理这条笔记的应用
         Intent intent = new Intent(null, Uri.withAppendedPath(getIntent().getData(),
-                                        Integer.toString((int) info.id) ));
+                Integer.toString((int) info.id)));
         intent.addCategory(Intent.CATEGORY_ALTERNATIVE);
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         menu.addIntentOptions(Menu.CATEGORY_ALTERNATIVE, 0, 0,
@@ -454,10 +477,7 @@ public class NotesList extends ListActivity {
         } else if (id == R.id.context_copy) {
             ClipboardManager clipboard = (ClipboardManager)
                     getSystemService(Context.CLIPBOARD_SERVICE);
-            clipboard.setPrimaryClip(ClipData.newUri(
-                    getContentResolver(),
-                    "Note",
-                    noteUri));
+            clipboard.setPrimaryClip(ClipData.newUri(getContentResolver(), "Note", noteUri));
             return true;
         } else if (id == R.id.context_share) {
             shareNote(noteUri);
@@ -466,15 +486,12 @@ public class NotesList extends ListActivity {
             togglePin(noteUri);
             return true;
         } else if (id == R.id.context_delete) {
-            confirmDelete(noteUri, item.getTitle() == null ? "" : item.getTitle().toString());
+            deleteWithUndo(noteUri);
             return true;
         }
         return super.onContextItemSelected(item);
     }
 
-    /**
-     * 置顶 / 取消置顶：更新 pinned 字段后重新查询，置顶笔记会自动排到最前。
-     */
     private void togglePin(Uri noteUri) {
         Cursor cursor = getContentResolver().query(noteUri, PROJECTION, null, null, null);
         if (cursor == null) {
@@ -489,46 +506,257 @@ public class NotesList extends ListActivity {
         ContentValues values = new ContentValues();
         values.put(NotePad.Notes.COLUMN_NAME_PINNED, pinned == 1 ? 0 : 1);
         getContentResolver().update(noteUri, values, null, null);
-
         requery();
     }
 
     /**
-     * 删除前弹确认框，避免误删。
+     * 删除笔记并弹出可撤销提示：
+     * 先把整行数据存下来，撤销时原样插回（图片文件在撤销窗口内不删）。
      */
-    private void confirmDelete(final Uri noteUri, String title) {
+    private void deleteWithUndo(Uri noteUri) {
         Cursor cursor = getContentResolver().query(noteUri, PROJECTION, null, null, null);
-        String shownTitle = title;
-        if (cursor != null) {
-            if (cursor.moveToFirst()) {
-                shownTitle = cursor.getString(COLUMN_INDEX_TITLE);
+        if (cursor == null || !cursor.moveToFirst()) {
+            if (cursor != null) {
+                cursor.close();
             }
-            cursor.close();
+            return;
         }
 
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.dialog_delete_title)
-                .setMessage(getString(R.string.dialog_delete_message, shownTitle))
-                .setPositiveButton(R.string.dialog_delete_ok, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        getContentResolver().delete(noteUri, null, null);
-                        requery();
-                    }
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+        String title = nullToEmpty(cursor.getString(
+                cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_TITLE)));
+
+        ContentValues values = new ContentValues();
+        values.put(NotePad.Notes.COLUMN_NAME_TITLE, cursor.getString(
+                cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_TITLE)));
+        values.put(NotePad.Notes.COLUMN_NAME_NOTE, cursor.getString(
+                cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_NOTE)));
+        values.put(NotePad.Notes.COLUMN_NAME_CREATE_DATE, cursor.getLong(
+                cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_CREATE_DATE)));
+        values.put(NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE, cursor.getLong(
+                cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE)));
+        values.put(NotePad.Notes.COLUMN_NAME_PINNED, cursor.getInt(
+                cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_PINNED)));
+        values.put(NotePad.Notes.COLUMN_NAME_COLOR, cursor.getInt(
+                cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_COLOR)));
+        values.put(NotePad.Notes.COLUMN_NAME_IMAGES, cursor.getString(
+                cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_IMAGES)));
+        cursor.close();
+
+        // 记录待删除的图片，撤销窗口过后再真正删文件
+        mPendingDeletedImages = values.getAsString(NotePad.Notes.COLUMN_NAME_IMAGES);
+        mPendingDeleted = values;
+
+        getContentResolver().delete(noteUri, null, null);
+        requery();
+
+        mUndoText.setText(getString(R.string.undo_deleted,
+                TextUtils.isEmpty(title) ? getString(R.string.title_untitled) : title));
+        mUndoBar.setVisibility(View.VISIBLE);
+        showFab(false);
+        mHandler.removeCallbacks(mHideUndo);
+        mHandler.postDelayed(mHideUndo, 5000);
     }
 
-    @Override
-    protected void onListItemClick(ListView l, View v, int position, long id) {
+    /** 撤销条弹出时先收起「新建」按钮，避免两个浮层叠在一起 */
+    private void showFab(boolean visible) {
+        View fab = findViewById(R.id.fab);
+        if (fab == null) {
+            return;
+        }
+        fab.animate().cancel();
+        if (visible) {
+            fab.setVisibility(View.VISIBLE);
+            fab.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160).start();
+        } else {
+            fab.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(160)
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            View v = findViewById(R.id.fab);
+                            if (v != null && v.getAlpha() == 0f) {
+                                v.setVisibility(View.GONE);
+                            }
+                        }
+                    }).start();
+        }
+    }
+
+    private void undoDelete() {
+        if (mPendingDeleted == null) {
+            return;
+        }
+        mHandler.removeCallbacks(mHideUndo);
+        getContentResolver().insert(getIntent().getData(), mPendingDeleted);
+        mPendingDeleted = null;
+        mPendingDeletedImages = null;
+        mUndoBar.setVisibility(View.GONE);
+        showFab(true);
+        requery();
+    }
+
+    private Cursor getCursorAt(int position) {
+        NotesAdapter adapter = mGridMode ? mGridAdapter : mListAdapter;
+        Object item = adapter == null ? null : adapter.getItem(position);
+        return item instanceof Cursor ? (Cursor) item : null;
+    }
+
+    private void openNote(int position, long id) {
         Uri uri = ContentUris.withAppendedId(getIntent().getData(), id);
         String action = getIntent().getAction();
-
         if (Intent.ACTION_PICK.equals(action) || Intent.ACTION_GET_CONTENT.equals(action)) {
             setResult(RESULT_OK, new Intent().setData(uri));
+            finish();
         } else {
             startActivity(new Intent(Intent.ACTION_EDIT, uri));
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 适配器
+    // ------------------------------------------------------------------
+
+    /**
+     * 卡片适配器：负责整卡着色、时间与预览文案、图片缩略图。
+     */
+    private class NotesAdapter extends SimpleCursorAdapter {
+
+        private final int mLayout;
+
+        NotesAdapter(Context context, int layout) {
+            super(context, layout, null, new String[0], new int[0], 0);
+            mLayout = layout;
+        }
+
+        @Override
+        public View newView(Context context, Cursor cursor, ViewGroup parent) {
+            return LayoutInflater.from(context).inflate(mLayout, parent, false);
+        }
+
+        @Override
+        public void bindView(View view, Context context, Cursor cursor) {
+            String title = cursor.getString(
+                    cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_TITLE));
+            String note = cursor.getString(
+                    cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_NOTE));
+            long modified = cursor.getLong(
+                    cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_MODIFICATION_DATE));
+            boolean pinned = cursor.getInt(
+                    cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_PINNED)) == 1;
+            int colorIndex = cursor.getInt(
+                    cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_COLOR));
+            String images = cursor.getString(
+                    cursor.getColumnIndexOrThrow(NotePad.Notes.COLUMN_NAME_IMAGES));
+
+            int fill = NoteColors.color(colorIndex);
+
+            // 整卡铺满颜色
+            View card = view.findViewById(R.id.note_card);
+            if (card != null) {
+                card.setBackground(NoteColors.cardDrawable(context, fill));
+            }
+
+            TextView titleView = (TextView) view.findViewById(R.id.note_title);
+            if (titleView != null) {
+                String shown = TextUtils.isEmpty(title) ? getString(R.string.title_untitled) : title;
+                titleView.setText((pinned ? "★ " : "") + shown);
+                titleView.setTextColor(NoteColors.textPrimary(fill));
+            }
+
+            TextView subView = (TextView) view.findViewById(R.id.note_sub);
+            TextView previewView = (TextView) view.findViewById(R.id.note_preview);
+            String previewText = note == null ? "" : note.replace('\n', ' ').trim();
+            if (subView != null) {
+                StringBuilder sb = new StringBuilder(formatShortTime(modified));
+                if (previewView == null && mLayout == R.layout.noteslist_item) {
+                    String preview = previewText;
+                    if (preview.length() > 34) {
+                        preview = preview.substring(0, 34) + "…";
+                    }
+                    if (preview.length() > 0) {
+                        sb.append("    ").append(preview);
+                    }
+                }
+                subView.setText(sb.toString());
+                subView.setTextColor(NoteColors.textSecondary(fill));
+            }
+            if (previewView != null) {
+                previewView.setText(previewText);
+                previewView.setTextColor(NoteColors.textSecondary(fill));
+            }
+
+            // 缩略图（仅列表布局有位置）
+            View thumbBox = view.findViewById(R.id.note_thumb_box);
+            ImageView thumb = (ImageView) view.findViewById(R.id.note_thumb);
+            TextView badge = (TextView) view.findViewById(R.id.note_image_count);
+            List<String> names = NoteImages.split(images);
+            if (thumbBox != null && thumb != null) {
+                if (names.isEmpty() || mLayout != R.layout.noteslist_item) {
+                    thumbBox.setVisibility(View.GONE);
+                } else {
+                    Bitmap bmp = NoteImages.thumb(context, names.get(0), dp(56));
+                    if (bmp == null) {
+                        thumbBox.setVisibility(View.GONE);
+                    } else {
+                        thumbBox.setVisibility(View.VISIBLE);
+                        thumb.setImageBitmap(bmp);
+                        if (badge != null) {
+                            if (names.size() > 1) {
+                                badge.setVisibility(View.VISIBLE);
+                                badge.setText(String.valueOf(names.size()));
+                            } else {
+                                badge.setVisibility(View.GONE);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 工具
+    // ------------------------------------------------------------------
+
+    private int dp(int value) {
+        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private static String nullToEmpty(String s) {
+        return s == null ? "" : s;
+    }
+
+    /** 短时间：今天显示 HH:mm，今年显示 M月d日，跨年显示 yyyy/M/d */
+    private static String formatShortTime(long ts) {
+        Calendar now = Calendar.getInstance();
+        Calendar target = Calendar.getInstance();
+        target.setTimeInMillis(ts);
+
+        boolean sameYear = now.get(Calendar.YEAR) == target.get(Calendar.YEAR);
+        boolean sameDay = sameYear
+                && now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR);
+
+        if (sameDay) {
+            return String.format(Locale.getDefault(), "%02d:%02d",
+                    target.get(Calendar.HOUR_OF_DAY), target.get(Calendar.MINUTE));
+        }
+        if (sameYear) {
+            return String.format(Locale.getDefault(), "%d月%d日",
+                    target.get(Calendar.MONTH) + 1, target.get(Calendar.DAY_OF_MONTH));
+        }
+        return String.format(Locale.getDefault(), "%d/%d/%d",
+                target.get(Calendar.YEAR),
+                target.get(Calendar.MONTH) + 1,
+                target.get(Calendar.DAY_OF_MONTH));
+    }
+
+    private static String formatFullTime(long ts) {
+        Calendar target = Calendar.getInstance();
+        target.setTimeInMillis(ts);
+        return String.format(Locale.getDefault(), "%d年%d月%d日 %02d:%02d",
+                target.get(Calendar.YEAR),
+                target.get(Calendar.MONTH) + 1,
+                target.get(Calendar.DAY_OF_MONTH),
+                target.get(Calendar.HOUR_OF_DAY),
+                target.get(Calendar.MINUTE));
     }
 }

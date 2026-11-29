@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 柔和渐变壁纸：底层线性渐变 + 三团柔光色斑，模拟 iOS 毛玻璃背后的模糊底图 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="135"
+                android:startColor="@color/wallpaper_start"
+                android:centerColor="@color/wallpaper_center"
+                android:endColor="@color/wallpaper_end"
+                android:type="linear" />
+        </shape>
+    </item>
+
+    <!-- 左上角蓝色柔光 -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:centerX="0.15"
+                android:centerY="0.10"
+                android:gradientRadius="330dp"
+                android:startColor="@color/wallpaper_blob_blue"
+                android:endColor="#009BC7FF" />
+        </shape>
+    </item>
+
+    <!-- 右侧淡紫柔光 -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:centerX="0.95"
+                android:centerY="0.45"
+                android:gradientRadius="300dp"
+                android:startColor="@color/wallpaper_blob_violet"
+                android:endColor="#00B8A6FF" />
+        </shape>
+    </item>
+
+    <!-- 底部粉色柔光 -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="radial"
+                android:centerX="0.35"
+                android:centerY="1.0"
+                android:gradientRadius="340dp"
+                android:startColor="@color/wallpaper_blob_pink"
+                android:endColor="#00FFB3CC" />
+        </shape>
+    </item>
+
+    <!-- 顶部高光，制造光线过渡 -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#59FFFFFF"
+                android:endColor="#00FFFFFF"
+                android:type="linear" />
+        </shape>
+    </item>
+
+</layer-list>
